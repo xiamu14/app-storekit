@@ -152,7 +152,7 @@ export const App: React.FC = () => {
 
 ### TODO 任务
 
-- 实现 web-dev 里 socket.io 创建 websocket 服务。web-dev 仅用于本地调试，不需要部署
-- 实现 storekit/src/plugin/devtools.ts 里连接 socket, 并实时发送 data 变化
-- 实现 web-dev 里页面展示所有接收到的 data 变化日志，可以对 name，id 等字段进行筛选显示
-- 实现 另一栏显示所有的 persist 数据及内容
+- 实现 web-dev 里 socket.io 创建 websocket 服务。web-dev 仅用于本地调试，不需要部署（已完成）
+- 实现 storekit/src/plugin/devtools.ts 里连接 socket, 并实时发送 data 变化（已完成）
+- 实现 web-dev 里页面展示所有接收到的 data 变化日志，可以对 name，id 等字段进行筛选显示（已完成）
+- 实现 另一栏显示所有的 persist 数据及内容（已完成）

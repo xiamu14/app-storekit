@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StoreKit Demo</title>
+    <style>
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          sans-serif;
+        max-width: 800px;
+        margin: 0 auto;
+        padding: 20px;
+        background: #f5f5f5;
+      }
+
+      .container {
+        background: white;
+        padding: 20px;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+      }
+
+      .product-item {
+        border: 1px solid #ddd;
+        padding: 15px;
+        margin: 10px 0;
+        border-radius: 5px;
+        background: #fafafa;
+      }
+
+      .button {
+        background: #007bff;
+        color: white;
+        border: none;
+        padding: 8px 16px;
+        border-radius: 4px;
+        cursor: pointer;
+        margin: 5px;
+      }
+
+      .button:hover {
+        background: #0056b3;
+      }
+
+      .button.danger {
+        background: #dc3545;
+      }
+
+      .button.danger:hover {
+        background: #c82333;
+      }
+
+      .status {
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        padding: 10px;
+        border-radius: 5px;
+        background: #d4edda;
+        color: #155724;
+        border: 1px solid #c3e6cb;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>StoreKit Demo 应用</h1>
+      <p>
+        这是一个演示 StoreKit 功能的示例应用。所有数据变化会实时同步到
+        DevTools。
+      </p>
+
+      <div class="status" id="status">正在连接 DevTools...</div>
+
+      <div>
+        <button class="button" onclick="addProduct()">添加商品</button>
+        <button class="button" onclick="addBatchProducts()">
+          批量添加 (演示批量更新)
+        </button>
+        <button class="button danger" onclick="clearAll()">清空所有</button>
+      </div>
+
+      <div id="products-container">
+        <!-- 商品列表将在这里显示 -->
+      </div>
+    </div>
+
+    <script type="module">
+      // 模拟 StoreKit 的简化实现用于演示
+      class SimpleStoreKit {
+        constructor() {
+          this.items = new Map();
+          this.listeners = [];
+          this.socket = null;
+          this.initSocket();
+        }
+
+        initSocket() {
+          try {
+            // 这里使用 socket.io CDN
+            const script = document.createElement("script");
+            script.src = "https://cdn.socket.io/4.8.1/socket.io.min.js";
+            script.onload = () => {
+              this.socket = io("https://192.168.1.10:3020");
+
+              this.socket.on("connect", () => {
+                document.getElementById("status").innerHTML =
+                  "✅ 已连接到 DevTools";
+                document.getElementById("status").style.background = "#d4edda";
+              });
+
+              this.socket.on("disconnect", () => {
+                document.getElementById("status").innerHTML = "❌ 已断开连接";
+                document.getElementById("status").style.background = "#f8d7da";
+              });
+
+              this.socket.on("connect_error", () => {
+                document.getElementById("status").innerHTML = "⚠️ 连接失败";
+                document.getElementById("status").style.background = "#fff3cd";
+              });
+            };
+            document.head.appendChild(script);
+          } catch (error) {
+            console.warn("Socket.io 连接失败:", error);
+          }
+        }
+
+        sendLog(item, action) {
+          if (this.socket && this.socket.connected) {
+            this.socket.emit("log-entry", {
+              ts: new Date().toISOString(),
+              action,
+              storeName: "ProductStore",
+              id: item.id,
+              data: item.data,
+              commitId: "demo-commit-" + Date.now(),
+              storage: "memory",
+            });
+          }
+        }
+
+        sendPersist(item, action) {
+          if (this.socket && this.socket.connected) {
+            if (action === "remove") {
+              this.socket.emit("persist-remove", item.id);
+            } else {
+              this.socket.emit("persist-update", {
+                id: item.id,
+                name: item.name,
+                data: item.data,
+                createdTs: item.createdTs,
+                updatedTs: item.updatedTs,
+              });
+            }
+          }
+        }
+
+        update(itemData) {
+          const existing = this.items.get(itemData.id);
+          const now = Date.now();
+
+          const item = {
+            ...itemData,
+            createdTs: existing?.createdTs || now,
+            updatedTs: now,
+            commits: [],
+          };
+
+          this.items.set(item.id, item);
+
+          // 发送到 devtools
+          this.sendLog(item, existing ? "update" : "create");
+          this.sendPersist(item, existing ? "update" : "create");
+
+          // 保存到 localStorage (持久化)
+          this.saveToStorage();
+
+          // 通知监听器
+          this.listeners.forEach((listener) =>
+            listener(item, existing ? "update" : "create")
+          );
+        }
+
+        remove(id) {
+          const item = this.items.get(id);
+          if (!item) return;
+
+          this.items.delete(id);
+
+          // 发送到 devtools
+          this.sendLog(item, "remove");
+          this.sendPersist(item, "remove");
+
+          // 更新持久化存储
+          this.saveToStorage();
+
+          // 通知监听器
+          this.listeners.forEach((listener) => listener(item, "remove"));
+        }
+
+        getAll() {
+          return Array.from(this.items.values());
+        }
+
+        subscribe(listener) {
+          this.listeners.push(listener);
+          return () => {
+            this.listeners = this.listeners.filter((l) => l !== listener);
+          };
+        }
+
+        saveToStorage() {
+          try {
+            localStorage.setItem(
+              "storekit-demo",
+              JSON.stringify(this.getAll())
+            );
+          } catch (error) {
+            console.warn("保存失败:", error);
+          }
+        }
+
+        loadFromStorage() {
+          try {
+            const stored = localStorage.getItem("storekit-demo");
+            if (stored) {
+              const items = JSON.parse(stored);
+              items.forEach((item) => {
+                this.items.set(item.id, item);
+                // 发送已有的持久化数据到 devtools
+                setTimeout(() => this.sendPersist(item, "create"), 1000);
+              });
+            }
+          } catch (error) {
+            console.warn("加载失败:", error);
+          }
+        }
+      }
+
+      // 创建 store 实例
+      const productStore = new SimpleStoreKit();
+
+      // 从本地存储加载数据
+      productStore.loadFromStorage();
+
+      // 监听变化并更新 UI
+      productStore.subscribe(() => {
+        renderProducts();
+      });
+
+      // 全局函数供 HTML 使用
+      window.addProduct = function () {
+        const id = "p" + Math.floor(Math.random() * 10000);
+        productStore.update({
+          id,
+          name: "Product",
+          data: {
+            name: "iPhone " + id.slice(1),
+            cover: "cover.png",
+            price: Math.floor(Math.random() * 1000) + 100,
+            text: "xxxx",
+            text1: "xxxx",
+            text2: "xxxx",
+            text3: "xxxx",
+          },
+        });
+      };
+
+      window.addBatchProducts = function () {
+        // 演示批量更新
+        for (let i = 0; i < 5; i++) {
+          setTimeout(() => {
+            const id = "batch-" + i;
+            productStore.update({
+              id,
+              name: "Product",
+              data: {
+                name: "批量商品 " + i,
+                cover: "batch.png",
+                price: Math.floor(Math.random() * 500) + 50,
+              },
+            });
+          }, i * 100);
+        }
+      };
+
+      window.updateProduct = function (id) {
+        const items = productStore.getAll();
+        const item = items.find((i) => i.id === id);
+        if (!item) return;
+
+        productStore.update({
+          ...item,
+          data: {
+            ...item.data,
+            name: item.data.name + " (Updated)",
+            price: item.data.price + 10,
+          },
+        });
+      };
+
+      window.removeProduct = function (id) {
+        productStore.remove(id);
+      };
+
+      window.clearAll = function () {
+        if (confirm("确定要清空所有商品吗？")) {
+          const items = productStore.getAll();
+          items.forEach((item) => productStore.remove(item.id));
+        }
+      };
+
+      function renderProducts() {
+        const container = document.getElementById("products-container");
+        const products = productStore.getAll();
+
+        if (products.length === 0) {
+          container.innerHTML =
+            '<p style="text-align: center; color: #666; margin: 40px 0;">暂无商品，点击"添加商品"开始体验</p>';
+          return;
+        }
+
+        container.innerHTML = products
+          .map(
+            (item) => `
+        <div class="product-item">
+          <div>
+            <strong>ID:</strong> ${item.id} |
+            <strong>名称:</strong> ${item.data.name} |
+            <strong>价格:</strong> ¥${item.data.price}
+          </div>
+          <div style="margin-top: 10px;">
+            <button class="button" onclick="updateProduct('${
+              item.id
+            }')">更新</button>
+            <button class="button danger" onclick="removeProduct('${
+              item.id
+            }')">删除</button>
+          </div>
+          <div style="margin-top: 5px; font-size: 12px; color: #666;">
+            创建: ${new Date(item.createdTs).toLocaleString()} |
+            更新: ${new Date(item.updatedTs).toLocaleString()}
+          </div>
+        </div>
+      `
+          )
+          .join("");
+      }
+
+      // 初始渲染
+      renderProducts();
+    </script>
+  </body>
+</html>
